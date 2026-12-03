@@ -59,6 +59,12 @@
       "title": "Read Bash calls by purpose",
       "description": "Draw each Bash row by what it is for, its folder and the highlighted command, and ask the model for those purposes in your language",
       "default": true
+    },
+    "terminalStatus": {
+      "type": "string",
+      "title": "Tell the terminal",
+      "description": "Report the session, its agents and background shells to the terminal as program status records (OSC 7501): auto, only in Rex; on, in any terminal; off, never",
+      "default": "auto"
     }
   }
 }
