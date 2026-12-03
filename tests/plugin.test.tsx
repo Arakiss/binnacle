@@ -24,7 +24,8 @@ const ran = (stdout: string, exitCode = 0) => ({
 /** What `$.agent.list()` answers now; a throw stands for a list the engine cannot give. */
 type Listing = () => { id: string; description: string; type: string; status: 'running' | 'idle' | 'completed' }[]
 
-function engine(on: On, removed: string[] = [], spawned: string[][] = [], listing: Listing = () => []) {
+/** `terminal`: what the script that looks for the session's terminal prints; nothing by default. */
+function engine(on: On, removed: string[] = [], spawned: string[][] = [], listing: Listing = () => [], terminal = '') {
   const clock = mock.clock(on, { now: 1_800_000_000_000 })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   // The engine's own hint line, drawn as its text.
@@ -71,6 +72,7 @@ function engine(on: On, removed: string[] = [], spawned: string[][] = [], listin
     spawned.push([...e.argv])
     if (command === 'git') return first === 'status' ? ran(STATUS) : ran('/repo/acme\n')
     if (command === 'date') return ran('+0200\n')
+    if (command === '/bin/sh') return ran(e.argv[2]?.includes('ps -o tty=') ? terminal : '')
     if (command === 'ps') {
       return ran(
         [
@@ -859,4 +861,65 @@ test('with the language option left alone, binnacle speaks the language Claude C
     await drawn.unmount()
     useLanguage('en')
   }
+})
+
+describe('the terminal the session runs in', () => {
+  const told = (spawned: string[][]) =>
+    spawned
+      .filter(argv => argv[0] === '/bin/sh' && argv[5] === '/dev/ttys009')
+      .flatMap(argv => [...(argv[4] ?? '').matchAll(/\x1b\]7501;([^\x1b]*)\x1b\\/g)].map(m => m[1] ?? ''))
+  const words = (body: string) =>
+    Object.fromEntries(body.split(':').map(pair => {
+      const [key = '', value = ''] = pair.split('=', 2)
+      const text = key === 'title' || key === 'msg' ? new TextDecoder().decode(Uint8Array.from(atob(pair.slice(key.length + 1)), c => c.charCodeAt(0))) : value
+      return [key, text]
+    }))
+
+  test('in Rex the session reports its goal to the terminal, only when it changes, and clears nothing it still needs', async ($, on) => {
+    const spawned: string[][] = []
+    const clock = engine(on, [], spawned, () => [], 'rex\n/dev/ttys009\n')
+    on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+    on('turn.complete', () => ({ text: 'done' }))
+    await $.session.start(SURFACE)
+    await $.turn.start({ text: 'Fix the overflow at 70 columns', turnId: 'turn-1' })
+    await clock.advance(2_000)
+
+    const first = told(spawned).map(words)
+    expect(first).toEqual([{ state: 'working', id: 'binnacle', app: 'binnacle', title: 'Fix the overflow at 70 columns' }])
+    // Nothing moved: nothing is written again.
+    await clock.advance(2_000)
+    expect(told(spawned)).toHaveLength(1)
+
+    await $.turn.complete({ reason: 'answer', isAborted: false, turnId: 'turn-1', answer: 'Fixed: the cut counts separators.', durationMs: 1 } as never)
+    await clock.advance(2_000)
+    expect(told(spawned).map(words).at(-1)).toEqual({ state: 'idle', id: 'binnacle', app: 'binnacle', title: 'Fix the overflow at 70 columns', msg: 'Fixed: the cut counts separators.' })
+  })
+
+  test('in another terminal, left at auto, nothing is written', async ($, on) => {
+    const spawned: string[][] = []
+    const clock = engine(on, [], spawned, () => [], 'ghostty\n/dev/ttys009\n')
+    on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+    await $.session.start(SURFACE)
+    await $.turn.start({ text: 'Fix the overflow', turnId: 'turn-1' })
+    await clock.advance(4_000)
+    expect(told(spawned)).toEqual([])
+  })
+
+  test('with the option on, any terminal is told; off, none is even looked for', { options: { terminalStatus: 'on' } }, async ($, on) => {
+    const spawned: string[][] = []
+    const clock = engine(on, [], spawned, () => [], 'ghostty\n/dev/ttys009\n')
+    on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+    await $.session.start(SURFACE)
+    await $.turn.start({ text: 'Fix the overflow', turnId: 'turn-1' })
+    await clock.advance(2_000)
+    expect(told(spawned)).toHaveLength(1)
+  })
+
+  test('with the option off, the terminal is never looked for', { options: { terminalStatus: 'off' } }, async ($, on) => {
+    const spawned: string[][] = []
+    const clock = engine(on, [], spawned, () => [], 'rex\n/dev/ttys009\n')
+    await $.session.start(SURFACE)
+    await clock.advance(2_000)
+    expect(spawned.filter(argv => argv[0] === '/bin/sh')).toEqual([])
+  })
 })

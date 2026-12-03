@@ -20,6 +20,12 @@ Whose work is whose reads at a glance, and other sessions stay out of the way.
   button in the foot, `o: 3 sessions elsewhere`, with who and where under the pointer. Pressing it
   rows them all; pressing again folds them.
 - Between turns the goal's line counts the agents still working.
+- In a terminal that keeps program status records ([OSC 7501](https://www.superlogical.com/rex/docs/build/program-status),
+  Rex today), binnacle reports what it knows beside the engine's own record: the session's goal and
+  what it does now, every agent at work, waiting, stalled or done with its report's opening, and
+  every background shell once it ends, failed or clean. A tab, the session picker or another device
+  then says what each session and each agent is on without the band in view. `terminalStatus`
+  (`auto`: only in Rex; `on`; `off`).
 
 ### Changed
 

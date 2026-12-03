@@ -21,6 +21,7 @@ import { statusLines, type Status } from '../render/status'
 import { plainText, type Tone } from '../render/text'
 import type { Activity, Mate, Meter, Mode, Shared, Shell, Snapshot } from '../types'
 import { hasQueued, queuedNote, stopRefusal } from '../model/liveness'
+import { changes, FIND_TERMINAL, reportsOf, terminalOf, WRITE_TERMINAL, type Sent, type TerminalSetting } from '../model/terminal'
 import { runsOf, subagentStop, teammateIdle, watch } from './watch'
 
 const PANE = 'binnacle'
@@ -51,7 +52,7 @@ const mates = atom({ plugin: 'binnacle', key: 'mates' } as const, [])
 const peersOpen = atom({ plugin: 'binnacle', key: 'peersOpen' } as const, false)
 
 /** The options the user set in the plugin's settings; `register` reads them on every load. */
-type Settings = { language: string; peersCommand: string[]; peerRows: PeerRows; watchCodexLoops: boolean; hideModeHint: boolean; pinStatusLine: boolean; bashRows: boolean }
+type Settings = { language: string; peersCommand: string[]; peerRows: PeerRows; watchCodexLoops: boolean; hideModeHint: boolean; pinStatusLine: boolean; bashRows: boolean; terminalStatus: TerminalSetting }
 
 /** A language name safe to read as a file under i18n/: "en", "es", "pt-BR". */
 const LANGUAGE_NAME = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/
@@ -61,6 +62,7 @@ export function settingsOf(options: PluginOptions | undefined): Settings {
   const text = (key: string) => (typeof options?.[key] === 'string' ? (options[key] as string).trim() : '')
   const chosen = text('language')
   const rows = text('peerRows')
+  const status = text('terminalStatus')
   return {
     language: LANGUAGE_NAME.test(chosen) ? chosen : DEFAULT_LANGUAGE,
     // A command and its arguments split on spaces, run without a shell.
@@ -73,6 +75,8 @@ export function settingsOf(options: PluginOptions | undefined): Settings {
     pinStatusLine: options?.pinStatusLine !== false,
     // On unless turned off: Bash rows read by purpose, and the model is asked for those purposes.
     bashRows: options?.bashRows !== false,
+    // Told to the terminal only where it keeps such records (Rex) unless asked: on, or off.
+    terminalStatus: status === 'on' || status === 'off' ? status : 'auto',
   }
 }
 
@@ -88,6 +92,13 @@ let isGitBusy = false
 let hasUnnamedAgents = false
 const knownAgents = new Set<string>()
 let published = ''
+
+/** The terminal device binnacle reports to, once found; null where it does not report. */
+let terminal: string | null = null
+/** What the terminal was last told, and the turn it was told in. */
+let told: Sent = new Map()
+let toldTurn: number | null = null
+let isTelling = false
 /** The effort the main loop's last request asked for, as the band's pill shows it. */
 let effort: string | undefined
 /** When the session started, from the engine's usage. */
@@ -129,6 +140,44 @@ function hush(key: string): void {
 /** Background work never surfaces as a failure: the HUD shows less, the session goes on. */
 function quietly(work: Promise<unknown>): void {
   work.catch(() => undefined)
+}
+
+/** Finds the session's terminal, when the setting lets binnacle report to it (model/terminal.ts). */
+async function findTerminal($: Engine): Promise<void> {
+  if (settings.terminalStatus === 'off') return
+  const found = await $.process.run(['/bin/sh', '-c', FIND_TERMINAL], { timeoutMs: 3000 })
+  terminal = found.exitCode === 0 ? terminalOf(found.stdout, settings.terminalStatus) : null
+}
+
+/** Writes sequences to the session's terminal in one write; a write that fails stops the reports. */
+async function tellTerminal($: Engine, sequences: readonly string[]): Promise<void> {
+  if (terminal === null || sequences.length === 0) return
+  const wrote = await $.process.run(['/bin/sh', '-c', WRITE_TERMINAL, 'binnacle', sequences.join(''), terminal], { timeoutMs: 3000 })
+  if (wrote.exitCode !== 0) terminal = null
+}
+
+/** Brings the terminal's records of this session up to date: only what changed is written. */
+async function reportToTerminal($: Engine): Promise<void> {
+  if (terminal === null || isTelling) return
+  isTelling = true
+  try {
+    const now = await $.clock.now()
+    const shared = await sharedNow($, now)
+    const list = await read($, shells)
+    const runs = await runsOf($, list)
+    const records = list.flatMap((shell, i) => {
+      const run = runs[i]
+      return run === undefined ? [] : [{ id: shell.id, run }]
+    })
+    const turnAt = shared.turn?.startedAt ?? null
+    const isNewTurn = turnAt !== null && turnAt !== toldTurn
+    if (turnAt !== null) toldTurn = turnAt
+    const next = changes(told, reportsOf(shared, records, now), isNewTurn)
+    await tellTerminal($, next.sequences)
+    told = next.sent
+  } finally {
+    isTelling = false
+  }
 }
 
 /**
@@ -556,6 +605,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await loadLanguage($, await spokenLanguage($))
     quietly(pruneState($))
+    quietly(findTerminal($))
     await $.command.register({ name: 'binnacle', description: help() })
 
     const usage = await $.session.usage()
@@ -590,6 +640,7 @@ export const register: Register = (on, options) => {
       else if (tick % 15 === 0) quietly(isPaneOpen($).then(isOpen => isOpen && $.ui.invalidate('ui.render')))
       if (isDirty) quietly(publish($))
       if (tick % 5 === 0) quietly(pinStatus($))
+      if (tick % 2 === 0) quietly(reportToTerminal($))
     })
 
     return next(e)
