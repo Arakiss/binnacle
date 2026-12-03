@@ -35,6 +35,8 @@ export type Values = {
   band?: boolean
   /** Whether the state file beats: the hooks module's does, so other sessions can tell this one lives. */
   beats?: boolean
+  /** The Rex pane the session runs in, when it runs in Rex. */
+  rexBlock?: string | null
 }
 
 /** How often a living session's state file is rewritten. */
@@ -70,5 +72,6 @@ export function shareOf(v: Values): Shared {
     ...(finished.length > 0 ? { finished } : {}),
     ...(a.turn !== null && story !== undefined ? { pulse: pulseOf(a, v.now) } : {}),
     ...(v.beats ? { beat: Math.floor(v.now / BEAT_MS) } : {}),
+    ...(v.rexBlock ? { rexBlock: v.rexBlock } : {}),
   }
 }

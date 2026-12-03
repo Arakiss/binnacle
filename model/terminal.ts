@@ -4,14 +4,16 @@
 // picker and on another device what each session and each of its agents is on, without the band in
 // view. The engine reports its own state on the root record and a record for each shell while it
 // runs, which it drops when the shell ends; binnacle's records sit apart, under `binnacle`, never
-// touch those, and keep what the engine drops: how a shell ended. Everything here is data: the
-// hooks module writes the sequences.
+// touch those, and keep what the engine drops: how a shell ended. In Rex each session also names
+// its pane (`REX_BLOCK`) in its state file, so another session's band can bring that pane up on a
+// click. Everything here is data: the hooks module writes the sequences and runs the commands.
 
 import { t } from '../i18n'
 import type { Shared } from '../types'
 import { judged } from '../render/agents'
 import { briefOf } from '../render/band'
 import type { ShellRun } from './shells'
+import { isBlock } from './fleet'
 import { printable } from './printable'
 
 export const APP = 'binnacle'
@@ -139,17 +141,18 @@ export function changes(sent: Sent, reports: readonly Report[], isNewTurn: boole
 
 /**
  * The shell script that finds the terminal of the session: the first process up from the engine
- * with a terminal of its own. It prints the terminal program's name, then the device.
+ * with a terminal of its own. It prints the terminal program's name, then the device, then the
+ * Rex pane the session runs in (empty outside Rex).
  */
 export const FIND_TERMINAL = [
   'pid=$PPID',
   'for _ in 1 2 3 4 5 6; do',
   '  tty=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d " ")',
-  '  case "$tty" in ""|"?"|"??") ;; *) printf "%s\\n/dev/%s\\n" "${TERM_PROGRAM:-}" "$tty"; exit 0 ;; esac',
+  '  case "$tty" in ""|"?"|"??") ;; *) printf "%s\\n/dev/%s\\n%s\\n" "${TERM_PROGRAM:-}" "$tty" "${REX_BLOCK:-}"; exit 0 ;; esac',
   '  pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d " ")',
   '  [ -n "$pid" ] && [ "$pid" -gt 1 ] || break',
   'done',
-  'printf "%s\\n" "${TERM_PROGRAM:-}"',
+  'printf "%s\\n\\n%s\\n" "${TERM_PROGRAM:-}" "${REX_BLOCK:-}"',
 ].join('\n')
 
 /** The shell script that writes its first argument to the device its second names, as one write. */
@@ -162,4 +165,37 @@ export function terminalOf(found: string, setting: TerminalSetting): string | nu
   if (!/^\/dev\/tty[A-Za-z0-9]+$/.test(device)) return null
   if (setting === 'auto' && program !== 'rex') return null
   return device
+}
+
+/** The Rex pane the script found the session in; null outside Rex. */
+export function rexBlockOf(found: string): string | null {
+  const [program = '', , block = ''] = found.split('\n').map(line => line.trim())
+  return program === 'rex' && isBlock(block) ? block : null
+}
+
+/** Where a pane sits, from `rex block inspect --json`: its session and its window. */
+export type Place = { session: string; window: string }
+
+export function placeOf(inspectJson: string): Place | null {
+  try {
+    const found = JSON.parse(inspectJson) as { session_id?: unknown; block?: { window_id?: unknown } }
+    const session = found.session_id
+    const window = found.block?.window_id
+    return typeof session === 'string' && typeof window === 'string' ? { session, window } : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The Rex apps that show the session `session` (`rex client ls --json`): the ones the person looks
+ * at this session through, so the jump lands where they look and not on another device.
+ */
+export function appsShowing(clientsJson: string, session: string): string[] {
+  try {
+    const { clients } = JSON.parse(clientsJson) as { clients?: { client_id?: unknown; info?: { kind?: unknown }; session_ids?: unknown }[] }
+    return (clients ?? []).flatMap(c => (c.info?.kind === 'app' && typeof c.client_id === 'string' && Array.isArray(c.session_ids) && c.session_ids.includes(session) ? [c.client_id] : []))
+  } catch {
+    return []
+  }
 }

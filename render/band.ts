@@ -96,6 +96,8 @@ export type BandInput = {
   peerRows?: PeerRows
   /** The person pressed for every other session: each gets a row, wherever it works. */
   peersOpen?: boolean
+  /** This session runs in Rex: a row of a session in another Rex pane brings that pane up on a click. */
+  canJump?: boolean
 }
 
 /**
@@ -125,7 +127,7 @@ export type Action = 'panel' | 'reap' | 'peers'
  * press (a hotkey while the band holds the focus, or a click), or a link. `scope` names the family
  * the item belongs to (an agent and its shells): the pointer on any of them lights them all.
  */
-export type Item = { key: string; parts: Part[]; card?: TextPart[]; press?: { hotkey: string; label: string; action: Action }; href?: string; scope?: string }
+export type Item = { key: string; parts: Part[]; card?: TextPart[]; press?: { hotkey: string; label: string; action: Action }; href?: string; scope?: string; jump?: string }
 
 /** A line; `tight` sits it right under the one before, with no row of air between. */
 export type BandLine = { left: Item[]; right: Item[]; tight?: true }
@@ -659,6 +661,8 @@ type Row = {
   headline?: TextPart[]
   /** Where another session works, for the foot's card. */
   where?: string
+  /** The Rex pane of the session the row is, brought up by a click on the row. */
+  jump?: string
 }
 
 /** "Bash · Ejecutar los tests": a call as the agent described it, the tool first. */
@@ -746,10 +750,11 @@ function finishedRow(f: Finished, now: number): Row {
  * Another session that runs binnacle, from its own state file: its goal, then what it does now or
  * how its last turn ended. Named as the sessions command names it (`peer`), else by its repo.
  */
-function mateRow(mate: Mate, peer: Peer | undefined, now: number): Row {
+function mateRow(mate: Mate, peer: Peer | undefined, now: number, canJump: boolean): Row {
   const isWorking = mate.turnStartedAt !== undefined
   const where = [mate.repo, mate.branch].filter(Boolean).join(' · ')
   const tail = isWorking ? mate.now : mate.outcome
+  const jump = canJump ? mate.rexBlock : undefined
   return {
     key: `peer-${mate.session}`,
     kind: 'peer',
@@ -760,8 +765,9 @@ function mateRow(mate: Mate, peer: Peer | undefined, now: number): Row {
     state: isWorking ? `${word('working')} ${compact(now - (mate.turnStartedAt ?? now))}` : mate.endedAt === undefined ? t('band.idle') : t('peer.ended', { time: compact(now - mate.endedAt) }),
     stateColour: PALETTE.dim,
     what: [...(peer !== undefined && mate.repo ? [dim(`${mate.repo} · `)] : []), text(mate.goal ?? ''), ...(tail ? [text(`  ${isWorking ? CALL_MARK : SIGN.done} `, isWorking ? PALETTE.cyan : PALETTE.green), dim(tail)] : [])],
-    card: [dim([where, mate.agents > 0 ? tn('count.agents', mate.agents) : ''].filter(Boolean).join(' · ') || t('peer.session'))],
+    card: [dim([where, mate.agents > 0 ? tn('count.agents', mate.agents) : '', jump === undefined ? '' : t('row.peerJump')].filter(Boolean).join(' · ') || t('peer.session'))],
     where: mate.repo ?? '?',
+    ...(jump === undefined ? {} : { jump }),
   }
 }
 
@@ -863,7 +869,7 @@ export function peerRowsOf(input: BandInput): { here: Row[]; elsewhere: Row[] } 
   const mates = matesShown(input.mates ?? [], now)
   const here: Row[] = []
   const elsewhere: Row[] = []
-  for (const mate of mates) (isHere(mate.root, mate.repo) ? here : elsewhere).push(mateRow(mate, livePeers.find(p => isSame(p, mate)), now))
+  for (const mate of mates) (isHere(mate.root, mate.repo) ? here : elsewhere).push(mateRow(mate, livePeers.find(p => isSame(p, mate)), now, input.canJump === true))
   for (const peer of livePeers) {
     if (!isWorking(peer) || mates.some(m => isSame(peer, m))) continue
     ;(isHere(peer.repo, undefined) ? here : elsewhere).push(peerRow(peer, now))
@@ -956,6 +962,7 @@ function rowItem(row: Row, whoW: number, stateW: number, w: number): Item {
       ...(what.length > 0 ? [text('  '), ...what] : []),
     ],
     card: row.card,
+    ...(row.jump === undefined ? {} : { jump: row.jump }),
   }
 }
 

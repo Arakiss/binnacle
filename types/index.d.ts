@@ -141,6 +141,8 @@ export type Mate = {
   goal?: string
   now?: string
   outcome?: string
+  /** The Rex pane it runs in, as its state file names it. */
+  rexBlock?: string
 }
 
 /** An agent's newest call: what it does now while `running`, else the last thing it did. */
@@ -257,6 +259,8 @@ export type Shared = {
   beat?: number
   /** The main loop's calls of the last minutes, counted in equal spans, oldest first; absent between turns. */
   pulse?: number[]
+  /** The Rex pane the session runs in, so another session's band can bring it up; absent outside Rex. */
+  rexBlock?: string
 }
 
 declare module 'claude-code' {

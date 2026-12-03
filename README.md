@@ -142,6 +142,10 @@ stays on your machine; it is how one session's band rows the others.
   ends, so a failed one is still news after the engine drops it. A tab you are not looking at, the
   session picker or your phone then says what every session and agent is on. Only what changed is
   written, every two seconds at most; `terminalStatus` turns it on in any terminal, or off.
+- **A click away in Rex.** In Rex each session names its pane in its state file, so another
+  session's row in the band is a way there: a click on it focuses that session's pane and shows it
+  in the Rex app you are looking at (with Rex's Remote Control on; without it the pane is still
+  focused for when you get there). Outside Rex, or with `terminalStatus` off, the row is words only.
 
 ## Commands
 

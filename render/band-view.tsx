@@ -2,7 +2,8 @@
 // air between them, each line its items left and its buttons right. An item is a keyed Box, which
 // makes it a hover scope: its card, drawn hidden and absolutely placed on the row under it, shows
 // while the pointer is on the item. A press item is a plain Button with its hotkey; an item with a
-// link is a Link. Gauges and spinners are the animated surface modules the hooks module mounts,
+// link is a Link; an item with a pane to jump to (another session's row, in Rex) is its sign and
+// then one Button holding its words, so a click anywhere on them brings that pane up. Gauges and spinners are the animated surface modules the hooks module mounts,
 // handed in as components so their module paths stay in its source, where the engine reads them.
 // An item with a `scope` is one of a family (an agent and its shells): its words light up while
 // the pointer is on any line of the family, so whose a shell is reads at a touch.
@@ -28,9 +29,11 @@ export type BandParts = {
   Gauge: (props: { part: GaugePart }) => RenderElement
   Spinner: (props: { part: SpinnerPart }) => RenderElement
   onAction: (action: Action) => void
+  /** Brings up the Rex pane `block`: a click on another session's row. */
+  onJump: (block: string) => void
 }
 
-export function createBandView({ Box, Text, Button, Link }: BandElements, { Gauge, Spinner, onAction }: BandParts) {
+export function createBandView({ Box, Text, Button, Link }: BandElements, { Gauge, Spinner, onAction, onJump }: BandParts) {
   const TextRun = ({ part, scope }: { part: TextPart; scope?: string }) => (
     <Text color={part.color} backgroundColor={part.bg} bold={part.bold === true} italic={part.italic === true} {...(scope === undefined ? {} : { hover: { scope, backgroundColor: PALETTE.card } })}>
       {part.t}
@@ -65,6 +68,25 @@ export function createBandView({ Box, Text, Button, Link }: BandElements, { Gaug
           {[button, <Card runs={item.card} />]}
         </Box>
       )
+    }
+    if (item.jump !== undefined) {
+      // A Button holds only text, so an animated sign stays outside it, ahead of the words.
+      const lead = item.parts.findIndex(part => part.kind === 'text')
+      const words = lead < 0 ? [] : item.parts.slice(lead)
+      if (words.every(part => part.kind === 'text')) {
+        const { jump } = item
+        return (
+          <Box key={item.key} flexDirection="row" flexShrink={0}>
+            {[
+              ...item.parts.slice(0, Math.max(lead, 0)).map(part => <PartView part={part} />),
+              <Button key={`${item.key}-jump`} plain onPress={() => onJump(jump)}>
+                {words.flatMap(part => (part.kind === 'text' ? [<TextRun part={part} />] : []))}
+              </Button>,
+              ...(item.card ? [<Card runs={item.card} />] : []),
+            ]}
+          </Box>
+        )
+      }
     }
     if (item.href) {
       return (
