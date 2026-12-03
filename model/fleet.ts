@@ -14,6 +14,12 @@ export const RECENT_MS = 15 * 60_000
 /** The most other sessions the band rows. */
 export const MATES_MAX = 4
 
+/** A Rex pane's id as Rex prints it: `block:` and a UUID. */
+const BLOCK = /^block:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/** Whether `value` names a Rex pane, so it can go to `rex` as an argument and nothing else. */
+export const isBlock = (value: unknown): value is string => typeof value === 'string' && BLOCK.test(value)
+
 /** The session a state file is named after, or null for any other file. */
 export const sessionOf = (name: string): string | null => /^(.+)\.json$/.exec(name)?.[1] ?? null
 
@@ -42,6 +48,7 @@ export function mateFrom(session: string, text: string, seenAt: number): Mate | 
     ...(shared.last ? { endedAt: shared.last.endedAt } : {}),
     ...(isWorking && now ? { now } : {}),
     ...(!isWorking && outcome ? { outcome } : {}),
+    ...(isBlock(shared.rexBlock) ? { rexBlock: shared.rexBlock } : {}),
   }
 }
 

@@ -32,6 +32,13 @@ describe('the other sessions that run binnacle', () => {
     expect(mateFrom('s-1', JSON.stringify(unread), NOW)).toEqual(expect.objectContaining({ goal: 'Fix the overflow', now: 'Reading the cut.' }))
   })
 
+  test('the Rex pane a session names is kept when it reads as a pane id, and nothing else is', () => {
+    const block = 'block:01a23dbb-09ae-721e-b7be-ffcb403bec9f'
+    expect(mateFrom('s-1', JSON.stringify({ ...TOLD, rexBlock: block }), NOW)?.rexBlock).toBe(block)
+    expect(mateFrom('s-1', JSON.stringify({ ...TOLD, rexBlock: 'block:x; rm -rf ~' }), NOW)).not.toHaveProperty('rexBlock')
+    expect(mateFrom('s-1', JSON.stringify(TOLD), NOW)).not.toHaveProperty('rexBlock')
+  })
+
   test('a file that does not read, or a session that tells no story, is no row', () => {
     expect(mateFrom('s-1', '{', NOW)).toBeNull()
     expect(mateFrom('s-1', 'null', NOW)).toBeNull()

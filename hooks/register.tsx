@@ -21,7 +21,7 @@ import { statusLines, type Status } from '../render/status'
 import { plainText, type Tone } from '../render/text'
 import type { Activity, Mate, Meter, Mode, Shared, Shell, Snapshot } from '../types'
 import { hasQueued, queuedNote, stopRefusal } from '../model/liveness'
-import { changes, FIND_TERMINAL, reportsOf, terminalOf, WRITE_TERMINAL, type Sent, type TerminalSetting } from '../model/terminal'
+import { appsShowing, changes, FIND_TERMINAL, placeOf, reportsOf, rexBlockOf, terminalOf, WRITE_TERMINAL, type Sent, type TerminalSetting } from '../model/terminal'
 import { runsOf, subagentStop, teammateIdle, watch } from './watch'
 
 const PANE = 'binnacle'
@@ -95,6 +95,8 @@ let published = ''
 
 /** The terminal device binnacle reports to, once found; null where it does not report. */
 let terminal: string | null = null
+/** The Rex pane the session runs in, once found; null outside Rex. */
+let rexBlock: string | null = null
 /** What the terminal was last told, and the turn it was told in. */
 let told: Sent = new Map()
 let toldTurn: number | null = null
@@ -142,11 +144,42 @@ function quietly(work: Promise<unknown>): void {
   work.catch(() => undefined)
 }
 
-/** Finds the session's terminal, when the setting lets binnacle report to it (model/terminal.ts). */
+/**
+ * Finds the session's terminal, when the setting lets binnacle report to it (model/terminal.ts),
+ * and the Rex pane it runs in, which its state file names for the other sessions' bands.
+ */
 async function findTerminal($: Engine): Promise<void> {
   if (settings.terminalStatus === 'off') return
   const found = await $.process.run(['/bin/sh', '-c', FIND_TERMINAL], { timeoutMs: 3000 })
-  terminal = found.exitCode === 0 ? terminalOf(found.stdout, settings.terminalStatus) : null
+  if (found.exitCode !== 0) return
+  terminal = terminalOf(found.stdout, settings.terminalStatus)
+  rexBlock = rexBlockOf(found.stdout)
+  isDirty = true
+}
+
+/**
+ * Brings up another session's Rex pane: focused in its window, and that window shown by each Rex
+ * app that shows this session, so it comes up where the person is looking (with Rex's Remote
+ * Control on; without it the pane is still focused for the next look). Every value goes to `rex` as
+ * an argument of its own.
+ */
+async function jumpTo($: Engine, block: string): Promise<void> {
+  if (rexBlock === null) return
+  const rex = (...argv: string[]) => $.process.run(['rex', ...argv], { timeoutMs: 5000 })
+  const why = (ran: { stderr: string }) => ran.stderr.trim().split('\n')[0] || 'rex'
+  const there = await rex('block', 'inspect', '-s', block, block, '--json')
+  const place = there.exitCode === 0 ? placeOf(there.stdout) : null
+  if (place === null) throw new Error(why(there))
+  const focused = await rex('block', 'focus', '-s', block, block)
+  if (focused.exitCode !== 0) throw new Error(why(focused))
+  const here = await rex('block', 'inspect', '-s', rexBlock, rexBlock, '--json')
+  const own = here.exitCode === 0 ? placeOf(here.stdout) : null
+  if (own === null || own.session === place.session) return
+  const clients = await rex('client', 'ls', '--json')
+  for (const app of clients.exitCode === 0 ? appsShowing(clients.stdout, own.session) : []) {
+    const shown = await rex('-C', app, 'do', 'session.select', `session_id=${place.session}`, `window_id=${place.window}`)
+    if (shown.exitCode !== 0) throw new Error(why(shown))
+  }
 }
 
 /** Writes sequences to the session's terminal in one write; a write that fails stops the reports. */
@@ -331,6 +364,7 @@ async function sharedNow($: Engine, now: number): Promise<Shared> {
     language: language(),
     band: isBandDrawn && (await read($, band)),
     beats: true,
+    rexBlock,
   })
 }
 
@@ -960,6 +994,7 @@ export const register: Register = (on, options) => {
       live,
       peerRows: settings.peerRows,
       peersOpen: await read($, peersOpen),
+      canJump: rexBlock !== null,
     }
     isLiveStale = false
     const { bodyColumns, maxRows } = e.props
@@ -981,7 +1016,8 @@ export const register: Register = (on, options) => {
     )
     const Spinner = ({ part }: { part: SpinnerPart }) => <Client key={`spin-${part.id}`} module="../render/spinner-client.tsx" props={{ colour: part.colour }} width={1} height={1} />
     const onAction = (action: Action) => quietly(action === 'peers' ? togglePeers($) : (action === 'panel' ? togglePane($) : reapLoops($)).then(text => $.ui.toast(text)))
-    const { Band } = createBandView({ Box, Text, Button, Link }, { Gauge, Spinner, onAction })
+    const onJump = (block: string) => quietly(jumpTo($, block).catch(error => $.ui.toast(t('jump.failed', { why: error instanceof Error ? error.message : String(error) }))))
+    const { Band } = createBandView({ Box, Text, Button, Link }, { Gauge, Spinner, onAction, onJump })
     return <Band lines={lines.slice(0, maxRows)} columns={bodyColumns} pad={pad} gap={gap} />
   })
 

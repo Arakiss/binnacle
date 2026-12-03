@@ -26,6 +26,8 @@ Whose work is whose reads at a glance, and other sessions stay out of the way.
   every background shell once it ends, failed or clean. A tab, the session picker or another device
   then says what each session and each agent is on without the band in view. `terminalStatus`
   (`auto`: only in Rex; `on`; `off`).
+- In Rex a click on another session's row brings up that session's pane: focused in its window, and
+  shown in each Rex app that shows this session.
 
 ### Changed
 

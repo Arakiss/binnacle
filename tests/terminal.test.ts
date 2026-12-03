@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { changes, clean, FIND_TERMINAL, reportsOf, segment, sequenceOf, terminalOf, WRITE_TERMINAL, type Report, type ShellRecord } from '../model/terminal'
+import { appsShowing, changes, clean, FIND_TERMINAL, placeOf, reportsOf, rexBlockOf, segment, sequenceOf, terminalOf, WRITE_TERMINAL, type Report, type ShellRecord } from '../model/terminal'
 import type { Shared } from '../types'
 import { IDLE, NOW, WORKING } from './fixtures'
 
@@ -143,5 +143,34 @@ describe('finding the terminal', () => {
     expect(FIND_TERMINAL).toContain('ps -o tty=')
     expect(WRITE_TERMINAL).toContain('/dev/tty*')
     expect(WRITE_TERMINAL).toContain('"$1"')
+  })
+})
+
+describe('going to another session\'s pane', () => {
+  const BLOCK = 'block:01a23d5a-be1f-7d79-bc8d-8b15de43a0d1'
+
+  test('the pane is found only in Rex, and only as a pane id', () => {
+    expect(rexBlockOf(`rex\n/dev/ttys004\n${BLOCK}\n`)).toBe(BLOCK)
+    expect(rexBlockOf(`rex\n\n${BLOCK}\n`)).toBe(BLOCK)
+    expect(rexBlockOf(`ghostty\n/dev/ttys004\n${BLOCK}\n`)).toBeNull()
+    expect(rexBlockOf('rex\n/dev/ttys004\n\n')).toBeNull()
+    expect(rexBlockOf('rex\n/dev/ttys004\n--help\n')).toBeNull()
+    expect(FIND_TERMINAL).toContain('${REX_BLOCK:-}')
+  })
+
+  test('where a pane sits is its session and its window, as rex block inspect prints them', () => {
+    expect(placeOf(JSON.stringify({ session_id: 'session:a', block: { block_id: BLOCK, window_id: 'window:b' } }))).toEqual({ session: 'session:a', window: 'window:b' })
+    expect(placeOf('{"session_id":"session:a"}')).toBeNull()
+    expect(placeOf('not json')).toBeNull()
+  })
+
+  test('the pane comes up in each app that shows this session: not on a device the person is not looking at', () => {
+    const clients = JSON.stringify({ clients: [
+      { client_id: 'client:cli', info: { kind: 'cli' } },
+      { client_id: 'client:mac', info: { kind: 'app' }, session_ids: ['session:here', 'session:there'] },
+      { client_id: 'client:phone', info: { kind: 'app' }, session_ids: ['session:there'] },
+    ] })
+    expect(appsShowing(clients, 'session:here')).toEqual(['client:mac'])
+    expect(appsShowing('{', 'session:here')).toEqual([])
   })
 })

@@ -3,7 +3,7 @@
 // a column Box stacks its rows; a row Box joins its children with `columnGap` and spreads them by
 // `justifyContent` over its `width` or its parent's; a hidden or absolutely placed Box (a hover
 // card) takes no room and is not drawn; a Text run takes its colours as ANSI; a Button reads
-// `hotkey: label`; a Link its text; a surface module (`Client`) its gauge or spinner at rest.
+// `hotkey: label`, or its words when it holds some; a Link its text; a surface module (`Client`) its gauge or spinner at rest.
 
 import type { RenderElement } from 'claude-code'
 
@@ -35,6 +35,7 @@ export const STILL_PARTS: BandParts = {
     element('Client')({ module: 'gauge', props: { value: part.value, inner: part.inner, colour: part.colour, track: TRACK } }) as unknown as RenderElement,
   Spinner: ({ part }: { part: SpinnerPart }) => element('Client')({ module: 'spinner', props: { colour: part.colour } }) as unknown as RenderElement,
   onAction: () => undefined,
+  onJump: () => undefined,
 }
 
 /** The animated parts caught mid-motion, for tools/demo.ts: every spinner at `frame`, the gauges at their values. */
@@ -105,6 +106,8 @@ function rowRuns(given: Node, width: number | null): Run[] {
   const node = withProps(given)
   if (node.type === 'Text') return textRuns(node, { fg: '5;255' })
   if (node.type === 'Link') return node.children.filter(isNode).flatMap(child => textRuns(child, { fg: '5;255' }))
+  // A Button that holds words reads as them, as a row of another session's is drawn.
+  if (node.type === 'Button' && (node.children ?? []).some(isNode)) return node.children.filter(isNode).flatMap(child => textRuns(child, { fg: '5;255' }))
   if (node.type === 'Button') return [{ t: String(node.props.hotkey), sgr: sgrOf({ fg: '5;117' }) }, { t: `: ${String(node.props.label)}`, sgr: sgrOf({ fg: '5;247' }) }]
   if (node.type === 'Client') return clientRuns(node)
   const parts = node.children.filter(isNode).filter(isInFlow).map(child => rowRuns(child, null))

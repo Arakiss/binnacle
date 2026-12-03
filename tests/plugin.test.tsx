@@ -25,7 +25,7 @@ const ran = (stdout: string, exitCode = 0) => ({
 type Listing = () => { id: string; description: string; type: string; status: 'running' | 'idle' | 'completed' }[]
 
 /** `terminal`: what the script that looks for the session's terminal prints; nothing by default. */
-function engine(on: On, removed: string[] = [], spawned: string[][] = [], listing: Listing = () => [], terminal = '') {
+function engine(on: On, removed: string[] = [], spawned: string[][] = [], listing: Listing = () => [], terminal = '', rex: (argv: readonly string[]) => string = () => '') {
   const clock = mock.clock(on, { now: 1_800_000_000_000 })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   // The engine's own hint line, drawn as its text.
@@ -83,6 +83,7 @@ function engine(on: On, removed: string[] = [], spawned: string[][] = [], listin
       )
     }
     if (command === 'kill') return ran('')
+    if (command === 'rex') return ran(rex(e.argv.slice(1)))
     if (command === '/bin/rm') {
       removed.push(...e.argv.slice(3))
       return ran('')
@@ -913,6 +914,75 @@ describe('the terminal the session runs in', () => {
     await $.turn.start({ text: 'Fix the overflow', turnId: 'turn-1' })
     await clock.advance(2_000)
     expect(told(spawned)).toHaveLength(1)
+  })
+
+  const HERE = 'block:01a23d5a-be1f-7d79-bc8d-8b15de43a0d1'
+  const THERE = 'block:01a23dbb-09ae-721e-b7be-ffcb403bec9f'
+
+  test('in Rex the state file names the pane, for the other sessions\' bands', async ($, on) => {
+    const state = published(on)
+    const clock = engine(on, [], [], () => [], `rex\n/dev/ttys009\n${HERE}\n`)
+    on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+    await $.session.start(SURFACE)
+    await $.turn.start({ text: 'Fix the overflow', turnId: 'turn-1' })
+    await clock.advance(2_000)
+    expect(state()?.rexBlock).toBe(HERE)
+  })
+
+  /** Another session in this repo, at work in the Rex pane `rexBlock` (when given). */
+  const mateIn = (on: On, rexBlock?: string) => {
+    const now = 1_800_000_000_000
+    const other = { git: { root: '/repo/acme', repo: 'acme', branch: 'feat/cart', dirty: 0, ahead: 0, behind: 0 }, turn: { startedAt: now - 60_000, actions: 3, denials: 0, tool: null }, agents: [], story: { asks: ['x'], brief: { goal: 'Make the cart total survive a reload', now: 'Writing the session store', done: '', at: now } }, ...(rexBlock ? { rexBlock } : {}) }
+    on('fs.exists', () => ({ value: true }))
+    on('fs.list', () => ({ value: [{ name: 'mate-0199.json', kind: 'file' as const, size: 10, mtimeMs: now - 5_000, isLink: false }] }))
+    on('fs.read', (_$, e) => ({ value: e.path.endsWith('/state/mate-0199.json') ? JSON.stringify(other) : '' }))
+  }
+
+  test('a click on another session\'s row brings its Rex pane up, in the app that shows this session', { options: OPTIONS }, async ($, on) => {
+    const spawned: string[][] = []
+    const said = (argv: readonly string[]) => {
+      if (argv[0] === 'block' && argv[1] === 'inspect') {
+        const there = argv[3] === THERE
+        return JSON.stringify({ session_id: there ? 'session:there' : 'session:here', block: { block_id: argv[3], window_id: there ? 'window:there' : 'window:here' } })
+      }
+      if (argv[0] === 'client' && argv[1] === 'ls') {
+        return JSON.stringify({ clients: [
+          { client_id: 'client:cli', info: { kind: 'cli' } },
+          { client_id: 'client:phone', info: { kind: 'app' }, session_ids: ['session:there'] },
+          { client_id: 'client:mac', info: { kind: 'app' }, session_ids: ['session:here', 'session:there'] },
+        ] })
+      }
+      return ''
+    }
+    mateIn(on, THERE)
+    const clock = engine(on, [], spawned, () => [], `rex\n/dev/ttys009\n${HERE}\n`, said)
+    await $.session.start(SURFACE)
+    await clock.advance(10_000)
+    const drawn = await $.ui.mount(band({ isWorking: false }))
+    expect((await rows(drawn)).some(line => line.includes('Make the cart total survive a reload'))).toBe(true)
+    await drawn.press({ key: 'peer-mate-0199-jump' })
+    await clock.advance(1_000)
+    expect(spawned.filter(argv => argv[0] === 'rex').map(argv => argv.slice(1))).toEqual([
+      ['block', 'inspect', '-s', THERE, THERE, '--json'],
+      ['block', 'focus', '-s', THERE, THERE],
+      ['block', 'inspect', '-s', HERE, HERE, '--json'],
+      ['client', 'ls', '--json'],
+      ['-C', 'client:mac', 'do', 'session.select', 'session_id=session:there', 'window_id=window:there'],
+    ])
+    await drawn.unmount()
+  })
+
+  test('outside Rex the row is words, not a way to a pane', { options: OPTIONS }, async ($, on) => {
+    const spawned: string[][] = []
+    mateIn(on, THERE)
+    const clock = engine(on, [], spawned, () => [], 'ghostty\n/dev/ttys009\n')
+    await $.session.start(SURFACE)
+    await clock.advance(10_000)
+    const drawn = await $.ui.mount(band({ isWorking: false }))
+    expect((await rows(drawn)).some(line => line.includes('Make the cart total survive a reload'))).toBe(true)
+    await expect(drawn.press({ key: 'peer-mate-0199-jump' })).rejects.toThrow()
+    expect(spawned.filter(argv => argv[0] === 'rex')).toEqual([])
+    await drawn.unmount()
   })
 
   test('with the option off, the terminal is never looked for', { options: { terminalStatus: 'off' } }, async ($, on) => {
